@@ -124,7 +124,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   const isPublic =
     url.pathname === PUBLIC_PAGE || PUBLIC_API_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
-  const isAsset = ASSET_RE.test(url.pathname) || url.pathname.startsWith('/_astro/');
+  // `/api/*` is never an asset: otherwise `/api/status/x/1.json` would match
+  // ASSET_RE and skip the auth guard below.
+  const isAsset =
+    !isApi && (ASSET_RE.test(url.pathname) || url.pathname.startsWith('/_astro/'));
 
   // ── 6. Unknown domains → hard rejection ───────────────────────────
   if (!hostSite && !isPublic && !isAsset) {

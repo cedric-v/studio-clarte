@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import type { SessionUser } from '../../../env';
 import { resolveOAuthCredentials, resolveSecret } from '../../../lib/vault';
+import { OAUTH_STATE_COOKIE, hasWriteAccess, safeNextPath } from '../../../lib/oauth-guard';
 
 /**
  * GET /api/auth/callback — Exchanges the OAuth code for a GitHub token,
@@ -27,6 +28,15 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
   const state = url.searchParams.get('state');
 
   if (!code || !state) return json({ error: 'Missing code/state' }, 400);
+
+  // The state must come back to the browser that started the login (cookie
+  // set by /api/auth/login), otherwise an attacker could log a victim into
+  // the attacker's account by sending them a crafted callback URL.
+  const browserState = cookies.get(OAUTH_STATE_COOKIE)?.value;
+  cookies.delete(OAUTH_STATE_COOKIE, { path: '/api/auth/' });
+  if (!browserState || browserState !== state) {
+    return json({ error: 'Invalid or expired OAuth state' }, 400);
+  }
 
   const kv = env.KV;
   const storedRaw = kv ? await kv.get(`oauth:${state}`, 'text') : null;
@@ -66,9 +76,10 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
   const ghUser = (await userRes.json()) as GitHubUser;
 
   // 3. Repo access = the authorization (multi-tenant model). The account must
-  //    be able to access the site's repo (owner or collaborator) — GitHub
-  //    returns 404 for private repos the user cannot access. This is what
-  //    makes client self-login work automatically, with NO global whitelist.
+  //    be able to WRITE to the site's repo (owner or collaborator with push).
+  //    Read access is not enough: on a public repo every GitHub account can
+  //    read it. This is what makes client self-login work automatically,
+  //    with NO global whitelist.
   const repo = locals.siteConfig?.repo;
   if (repo) {
     const [owner, repoName] = repo.split('/');
@@ -87,6 +98,12 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
     }
     if (!repoRes.ok) {
       return json({ error: 'Impossible de vérifier l\'accès au dépôt — réessayez.' }, 502);
+    }
+    if (!hasWriteAccess(await repoRes.json().catch(() => null))) {
+      return json(
+        { error: `Ce compte GitHub (${ghUser.login}) n'a pas les droits d'écriture sur le dépôt ${repo}. Ajoutez-le comme collaborateur (Write).` },
+        403,
+      );
     }
   }
 
@@ -126,5 +143,5 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
   });
 
   const stored = JSON.parse(storedRaw) as { next?: string };
-  return redirect(stored.next ?? '/');
+  return redirect(safeNextPath(stored.next));
 };
