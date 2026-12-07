@@ -537,6 +537,148 @@ export interface MergeResult {
 }
 
 // ─────────────────────────────────────────────────────────────────────
+// HEAVY OPERATIONS — dispatch a repo-owned Linux runner.
+//
+// The Worker deliberately never executes shell code. For tasks such as bulk
+// copies, Perl/Python transforms or many generated pages, the client repo's
+// own GitHub Actions runner is the execution boundary. The workflow is
+// expected to create a reviewable `heavy/<request-id>` PR; it must never push
+// directly to the default branch.
+// ─────────────────────────────────────────────────────────────────────
+
+export type HeavyActionStatus = 'queued' | 'in_progress' | 'success' | 'failure' | 'cancelled';
+
+export interface HeavyActionResult {
+  requestId: string;
+  status: HeavyActionStatus;
+  runId: number | null;
+  runUrl: string | null;
+  prUrl: string | null;
+  branch: string;
+  updatedAt: string;
+}
+
+export async function dispatchHeavyWorkflow(
+  octokit: Octokit,
+  repo: string,
+  workflowId: string,
+  ref: string,
+  inputs: { prompt: string; request_id: string; base_branch: string },
+): Promise<void> {
+  const { owner, repoName } = splitRepo(repo);
+  await octokit.actions.createWorkflowDispatch({
+    owner,
+    repo: repoName,
+    workflow_id: workflowId,
+    ref,
+    inputs,
+  });
+}
+
+/**
+ * Finds a dispatched heavy-operation run by the correlation id in its
+ * workflow `run-name`. GitHub's dispatch endpoint intentionally returns 204,
+ * hence the small, unguessable request id is the durable client correlation.
+ */
+export async function getHeavyActionStatus(
+  octokit: Octokit,
+  repo: string,
+  workflowId: string,
+  requestId: string,
+): Promise<HeavyActionResult> {
+  const { owner, repoName } = splitRepo(repo);
+  const branch = `heavy/${requestId}`;
+  const { data } = await octokit.actions.listWorkflowRuns({
+    owner,
+    repo: repoName,
+    workflow_id: workflowId,
+    event: 'workflow_dispatch',
+    per_page: 30,
+  });
+  const runs = data.workflow_runs as Array<{
+    id: number;
+    status?: string | null;
+    conclusion?: string | null;
+    display_title?: string | null;
+    run_started_at?: string | null;
+    updated_at?: string | null;
+    html_url?: string | null;
+  }>;
+  const run = runs.find((candidate) => candidate.display_title?.includes(requestId));
+
+  // The run can take a moment to appear after the 204 dispatch response.
+  if (!run) {
+    return {
+      requestId,
+      status: 'queued',
+      runId: null,
+      runUrl: null,
+      prUrl: await findHeavyPullRequest(octokit, repo, branch),
+      branch,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  let status: HeavyActionStatus = 'queued';
+  if (run.status !== 'completed') status = run.status === 'in_progress' ? 'in_progress' : 'queued';
+  else if (run.conclusion === 'success') status = 'success';
+  else if (run.conclusion === 'cancelled') status = 'cancelled';
+  else status = 'failure';
+
+  return {
+    requestId,
+    status,
+    runId: run.id,
+    runUrl: run.html_url ?? null,
+    prUrl: await findHeavyPullRequest(octokit, repo, branch),
+    branch,
+    updatedAt: run.updated_at ?? run.run_started_at ?? new Date().toISOString(),
+  };
+}
+
+async function findHeavyPullRequest(
+  octokit: Octokit,
+  repo: string,
+  branch: string,
+): Promise<string | null> {
+  const { owner, repoName } = splitRepo(repo);
+  try {
+    const { data } = await octokit.pulls.list({
+      owner,
+      repo: repoName,
+      state: 'open',
+      head: `${owner}:${branch}`,
+      per_page: 1,
+    });
+    return data[0]?.html_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function cancelHeavyWorkflowRun(
+  octokit: Octokit,
+  repo: string,
+  workflowId: string,
+  requestId: string,
+): Promise<boolean> {
+  const { owner, repoName } = splitRepo(repo);
+  const { data } = await octokit.actions.listWorkflowRuns({
+    owner,
+    repo: repoName,
+    workflow_id: workflowId,
+    event: 'workflow_dispatch',
+    per_page: 30,
+  });
+  const run = (data.workflow_runs as Array<{ id: number; display_title?: string | null }>).find((candidate) =>
+    candidate.display_title?.includes(requestId),
+  );
+  if (!run) return false;
+  await octokit.actions.cancelWorkflowRun({ owner, repo: repoName, run_id: run.id });
+  return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────
 // ROLLBACK ENGINE — "time machine" for production versions.
 //
 // UX 2026 principles implemented here:

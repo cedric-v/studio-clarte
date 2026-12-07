@@ -91,6 +91,7 @@ export const AI_PROVIDERS: AiProviderDef[] = [
         label: 'Anthropic — Claude Opus 4.1',
         jsonMode: false,
       },
+      { id: 'deepseek/deepseek-v4-flash', label: 'DeepSeek — V4 Flash' },
       { id: 'deepseek/deepseek-chat-v3.2', label: 'DeepSeek — Chat V3.2' },
     ],
   },

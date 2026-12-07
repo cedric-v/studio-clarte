@@ -39,6 +39,11 @@ export const SiteConfigSchema = z.object({
   cdnDomain: z.url(),
   /** Base branch for PRs (never push directly to it). */
   defaultBranch: z.string().default('main'),
+  /** Workflow-dispatch file used for Linux operations requiring a full runner. */
+  heavyWorkflow: z
+    .string()
+    .regex(/^[A-Za-z0-9_./-]+$/)
+    .default('.github/workflows/studio-clarte-heavy.yml'),
   theme: z
     .object({
       primaryColor: z.string().optional(),
@@ -77,6 +82,7 @@ const SEED_SITES: SiteConfig[] = [
     framework: 'generic',
     cdnDomain: 'https://cdn.example.com', // override via SITE_OVERRIDES
     defaultBranch: 'main',
+    heavyWorkflow: '.github/workflows/studio-clarte-heavy.yml',
     isAgency: true,
     systemPromptAddon:
       'Site vitrine du webmaster : services, offres d\'accompagnement, témoignages clients. Ton expert et rassurant.',
@@ -125,6 +131,7 @@ export function buildRegistry(env: CloudflareEnv): SiteRegistry {
         skillPaths: override.skillPaths ?? [],
         cdnDomain: override.cdnDomain ?? 'https://cdn.example.com',
         defaultBranch: override.defaultBranch ?? 'main',
+        heavyWorkflow: override.heavyWorkflow ?? '.github/workflows/studio-clarte-heavy.yml',
         isAgency: false,
         theme: override.theme,
       })),
