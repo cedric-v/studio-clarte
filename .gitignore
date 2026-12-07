@@ -20,3 +20,8 @@ wrangler.jsonc
 *.log
 .idea/
 .vscode/
+
+# --- Secrets locaux : ne jamais commiter ---
+secrets.local.json
+*service-account*.json
+*.pem

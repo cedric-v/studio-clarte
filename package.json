@@ -14,7 +14,8 @@
     "prepare": "bash scripts/install-hooks.sh",
     "secrets:install": "bash scripts/install-hooks.sh",
     "secrets:scan": "gitleaks git --no-banner",
-    "secrets:verify": "gitleaks detect --no-banner"
+    "secrets:verify": "gitleaks detect --no-banner",
+    "test": "vitest run"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.29",
@@ -31,9 +32,13 @@
     "astro": "7.4.14",
     "tsx": "^4.23.5",
     "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
     "wrangler": "^4.118.0"
   },
   "overrides": {
     "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=26"
   }
 }
