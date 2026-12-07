@@ -22,6 +22,8 @@ Draft (KV-backed, out-of-band) ◀─ payload marker ─┘
    │                     (« annule » → [[CANCEL_DRAFT]] → local draft cleared)
    │
 Review (diff + editor) ◀─ /api/draft/:token (full payload)
+   ├── complex prompt ──▶ /api/heavy-operation ──▶ client ubuntu-latest runner
+   │                                           └── heavy/<request-id> + review PR
    │       └── preview ──▶ GitHub Actions/Pages (client infra)
    │                                     └─ poll check runs / buildUrl
 Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
@@ -40,6 +42,7 @@ Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
 | **Storage** | images → client's R2 (or git fallback) | presigned uploads, R2 |
 | **State** | in-memory draft persisted in `sessionStorage` (C1) + KV-backed out-of-band payload delivery (`/api/draft/:token`) | `src/lib/client-state.ts`, `src/pages/api/draft/[token].ts` |
 | **Preview** | GitHub check runs → buildUrl polling ; post-merge production deploy tracking (quality gate + deploy on main) | GitHub Actions / Pages (client repo) |
+| **Heavy operations** | Explicit prompt dispatch, correlation id, cancel/status polling, dedicated PR | `workflow_dispatch` + client `ubuntu-latest` runner |
 | **i18n / UX** | FR/EN, stepper 2 étapes, liste d'abord (contenu au clic), abandon du brouillon (bouton ou marqueur `[[CANCEL_DRAFT]]`), liens directs vers les pages modifiées (permalinks) | vanilla, Astro SSR on Workers |
 
 ## Key decisions (ADR-lite)
@@ -47,10 +50,12 @@ Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
 1. **Workers-only runtime, no server beyond the edge.** All orchestration
    (generation, GitHub API, status polling) runs in the Worker — no VMs, no
    containers to operate.
-2. **The GitHub API is the agent's "hands", not a sandbox.** The agent reads
-   and writes repo files via the API; **it never executes code**. All builds,
-   tests and previews run on the **client's CI** (GitHub Actions / Pages) —
-   per-tenant isolation, reviewability, zero shared compute.
+2. **The GitHub API is the fast chat agent's "hands", not a sandbox.** The
+   normal content agent reads and writes repo files via the API and **never
+   executes code**. A separate, explicit heavy-operation action delegates work
+   to the client's own `ubuntu-latest` runner via `workflow_dispatch`; it is
+   isolated by a `heavy/<request-id>` branch and a human-review PR. Builds,
+   tests and heavy execution remain in the client's CI — never in the Worker.
 3. **Zero direct commits on `main`.** Every change goes through a branch
    `draft/*` + a single final PR. The client validates and merges.
 4. **Configuration split (single source of truth).** The gitignored local
@@ -99,7 +104,16 @@ Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
    through the long-lived chat response truncated in production ("Réponse
    tronquée"); the marker is immune. The store is also a first step toward
    C3 (cross-device draft persistence, `docs/iteration-strategy.md`).
-10. **Per-site skills: client instructions live in the client repo, injected
+10. **Heavy operations are explicit and reviewable.** The secondary UI action
+    makes the execution boundary visible (Linux runner, possible repository
+    changes, PR review), requires a confirmation, and persists status in the
+    browser session. The Worker dispatches only a server-generated correlation
+    id and the prompt; it cannot execute shell code. The client repo installs
+    `.github/workflows/studio-clarte-heavy.yml`, which uses its own
+    `OPENROUTER_API_KEY` secret (DeepSeek by default) and never merges
+    automatically. The provider/model can be changed with repository variables.
+
+11. **Per-site skills: client instructions live in the client repo, injected
     only on demand.** A site can declare `skillPaths` (in `SITE_OVERRIDES`)
     pointing to `.agents/skills/<skill>/SKILL.md` files in ITS OWN repo
     (frontmatter `name` + `description`). The description drives the trigger:
@@ -136,6 +150,10 @@ not for text edits.
 
 ## Known limitations (accepted for now)
 
+- **Heavy workflow setup**: complex operations require the client repo to
+  install `docs/heavy-operation-github-actions.yml` and configure
+  `OPENROUTER_API_KEY` (DeepSeek by default), or `DEEPSEEK_API_KEY` for the
+  direct endpoint. Without the selected secret, the workflow fails safely.
 - **Preview-failure diagnostics**: when a gate (quality/build) fails on a draft
   PR, the deploy job is skipped and the studio's `buildUrl` points at the
   *skipped* run rather than the failing one. The failure is correctly surfaced

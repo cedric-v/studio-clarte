@@ -85,7 +85,45 @@ npx wrangler pages project create client-a-com   # nom = convention ci-dessus
 
 ---
 
-## 5. Stockage des images (R2 du client — recommandé)
+## 5. Opérations complexes sur Linux (GitHub Actions)
+
+Pour les copies en volume, transformations Perl/Python, ou la génération de
+nombreuses pages, le bouton **« 🛠️ Opération complexe »** du Studio envoie le
+prompt au dépôt client. Le Worker ne lance aucun shell : le dépôt client reste
+la frontière d'exécution.
+
+Installer une fois le workflow dans le dépôt client :
+
+```bash
+mkdir -p .github/workflows .github/scripts
+curl -o .github/workflows/studio-clarte-heavy.yml \
+  https://raw.githubusercontent.com/cedric-v/studio-clarte/main/docs/heavy-operation-github-actions.yml
+curl -o .github/scripts/studio-heavy-agent.mjs \
+  https://raw.githubusercontent.com/cedric-v/studio-clarte/main/.github/scripts/studio-heavy-agent.mjs
+git add .github/workflows/studio-clarte-heavy.yml .github/scripts/studio-heavy-agent.mjs
+git commit -m "ci: enable Studio Clarté complex operations"
+git push
+```
+
+Puis ajouter `OPENROUTER_API_KEY` dans **Settings → Secrets and variables →
+Actions**. Par défaut, le workflow utilise le modèle DeepSeek via OpenRouter
+(`deepseek/deepseek-v4-flash`). Pour appeler DeepSeek directement, définir aussi la
+variable de dépôt `STUDIO_HEAVY_PROVIDER=deepseek`, le modèle
+`STUDIO_HEAVY_MODEL=deepseek-chat`, et utiliser le secret `DEEPSEEK_API_KEY`.
+Pour OpenAI Luna, définir `STUDIO_HEAVY_MODEL=openai/gpt-5.6-luna` et conserver
+`OPENROUTER_API_KEY`. Le workflow utilise `ubuntu-latest`, Python et Perl
+disponibles sur le runner, exécute le prompt avec l'agent, puis pousse
+`heavy/<request-id>` et ouvre une PR. Il ne fusionne jamais automatiquement. Le Studio affiche l'état,
+permet d'arrêter un run et conserve les liens vers le run et la PR après un
+rafraîchissement.
+
+> **Contrôle humain** : relire le diff et les checks de la PR avant de merger.
+> L'agent peut modifier plusieurs fichiers et exécuter des scripts dans le
+> dépôt ; ne fournissez pas de données sensibles dans le prompt.
+
+---
+
+## 6. Stockage des images (R2 du client — recommandé)
 
 Sans R2, les images sont commitées dans le repo (mode Git — fonctionne, mais
 alourdit le repo). Le stockage R2 chez le client est le modèle recommandé :
@@ -100,7 +138,7 @@ alourdit le repo). Le stockage R2 chez le client est le modèle recommandé :
 
 ---
 
-## 6. Configuration webmaster (Studio) — add a NEW client (no code change)
+## 7. Configuration webmaster (Studio) — add a NEW client (no code change)
 
 A brand-new client is added **purely via config vars** — the registry treats
 any `SITE_OVERRIDES` entry whose id has no seed as a new site (`name`, `repo`,
@@ -143,7 +181,7 @@ Workers Versions model bakes vars into each version). Edit the `vars` section:
 > sont injectés dans les prompts **uniquement quand la demande utilisateur
 > matche la description** (sémantique des skills d'agents CLI). Les autres
 > sites ne sont pas affectés (défaut : `[]`). Voir `docs/architecture.md` →
-> décision 10.
+> décision 11.
 
 > If the client uses R2 storage (recommended), add `r2AccountId` / `r2Bucket`
 > (step 5) and enter the client's keys in the site vault.
@@ -157,7 +195,7 @@ Puis :
 
 ---
 
-## 7. Test final
+## 8. Test final
 
 1. Ouvrir `https://studio.client-a.ch` → se connecter (ou basculer en Super-Admin).
 2. Générer un contenu → « Fichiers concernés » : liste des fichiers générés (le contenu s'affiche au clic, avec le titre + l'URL de la page en en-tête).

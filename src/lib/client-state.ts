@@ -25,6 +25,18 @@ export interface GeneratedPayload {
   files: PayloadFile[];
 }
 
+export type HeavyOperationStatus = 'queued' | 'in_progress' | 'success' | 'failure' | 'cancelled';
+
+export interface HeavyOperationState {
+  requestId: string;
+  status: HeavyOperationStatus;
+  createdAt: string;
+  /** Workflow page is available immediately, before GitHub returns a run id. */
+  workflowUrl?: string;
+  runUrl?: string;
+  prUrl?: string;
+}
+
 export interface WorkflowState {
   siteId: string;
   prNumber: number;
@@ -44,6 +56,8 @@ export interface ScState {
   messages: ChatMessage[];
   payload: GeneratedPayload | null;
   workflow: WorkflowState | null;
+  /** The last Linux/GitHub Actions operation for this browser session. */
+  heavyOperation: HeavyOperationState | null;
 }
 
 export interface ChatMessage {
@@ -64,7 +78,7 @@ const STORAGE_KEY = 'sc:state';
 
 export function getState(): ScState {
   if (!window.__sc) {
-    window.__sc = { messages: [], payload: null, workflow: null };
+    window.__sc = { messages: [], payload: null, workflow: null, heavyOperation: null };
     restoreState(window.__sc);
   }
   return window.__sc;
@@ -87,8 +101,9 @@ export function resetState(): void {
     window.__sc.messages = [];
     window.__sc.payload = null;
     window.__sc.workflow = null;
+    window.__sc.heavyOperation = null;
   } else {
-    window.__sc = { messages: [], payload: null, workflow: null };
+    window.__sc = { messages: [], payload: null, workflow: null, heavyOperation: null };
   }
   try {
     sessionStorage.removeItem(STORAGE_KEY);
@@ -131,6 +146,13 @@ function restoreState(target: ScState): void {
     }
     if (parsed.workflow && typeof parsed.workflow.prNumber === 'number') {
       target.workflow = parsed.workflow as WorkflowState;
+    }
+    if (
+      parsed.heavyOperation &&
+      typeof parsed.heavyOperation.requestId === 'string' &&
+      typeof parsed.heavyOperation.status === 'string'
+    ) {
+      target.heavyOperation = parsed.heavyOperation as HeavyOperationState;
     }
   } catch {
     // Corrupted storage → ignore.

@@ -50,6 +50,11 @@ neither gives you the *safe pipeline* in between. Studio Clarté connects both.
   replay and an opt-in page in one prompt: the studio plans the files, then
   generates **each page in its own model call** (so the output never hits the
   token limit), and assembles everything into a **single PR**.
+- **Complex Linux operations** — the secondary « 🛠️ Opération complexe » action
+  dispatches a prompt to the client repository's `ubuntu-latest` GitHub Actions
+  runner for bulk copies, Perl/Python transforms, or large page sets. The
+  workflow creates a dedicated `heavy/<request-id>` branch and a Pull Request;
+  it never changes `main`. Progress survives a refresh and includes run/PR links.
 - **Multi-provider AI** — connect your own keys for **DeepSeek**, **OpenRouter**
   (hundreds of models via one key), **OpenAI** (incl. GPT-5.6 Luna), **Google
   Gemini** (3.7 Pro/Flash), **Grok (xAI)** (4.6) and **OpenCode Go**. Several
@@ -115,10 +120,11 @@ neither gives you the *safe pipeline* in between. Studio Clarté connects both.
 
 ## 🚧 Limitations (assumées)
 
-- **Contenu uniquement, jamais de code exécuté** — le Studio génère/modifie des
-  fichiers de contenu (Markdown, JSON, YAML) et **n'exécute jamais de code ni de
-  shell** : l'API GitHub est la « main » de l'agent (décision d'architecture
-  n°2). Les builds, tests et previews tournent sur la **CI du client**.
+- **Le chat rapide n'exécute jamais de code** — il génère/modifie des fichiers de
+  contenu via l'API GitHub. Les opérations qui nécessitent réellement Linux
+  passent explicitement par le bouton « Opération complexe » et le workflow
+  GitHub Actions du client, avec une branche dédiée et une PR à relire. Les
+  builds, tests et previews tournent sur la CI du client.
 - **Taille par fichier** — chaque page est générée dans son propre appel modèle
   (limite de sortie ~8192 tokens) : les très longs documents doivent être
   découpés en plusieurs fichiers dans le plan (jamais tronqués en silence).
@@ -163,6 +169,8 @@ AI chat (multi-provider, streaming — provider + modèle choisis dans ⚙️ Pa
 PLAN (file list) → one model call per file → payload assembled
    ▼
 Review & edit (integrated editor + Diff view, human-in-the-loop)
+   ├─ 🛠️ complex prompt → POST /api/heavy-operation → client ubuntu-latest runner
+   │                       → heavy/<request-id> branch + review PR
    ▼
 POST /api/commit-draft  →  draft/* branch + PR (~1-2 s, no direct commit)
    ▼
@@ -285,6 +293,9 @@ Pages project, preview workflow, per-client R2 storage, DNS, vault keys, final t
 | `/api/cancel-preview` | POST | Explicit cancel: closes the draft PR + deletes its branch (no merge) |
 | `/api/status/:siteId/:prNumber` | GET | Preview build polling (Deployments / Check Runs) |
 | `/api/merge` | POST | Squash & merge to `main` + branch deletion |
+| `/api/heavy-operation` | POST | Dispatch a prompt to the site's Linux GitHub Actions workflow |
+| `/api/heavy-operation/:requestId` | GET | Poll the operation and expose its run / Pull Request links |
+| `/api/heavy-operation/:requestId/cancel` | POST | Cancel a queued or running operation |
 | `/api/history` | GET | Production version history (last commits on `main`) |
 | `/api/restore` | POST | Rollback to a version (`sha`) or undo one commit (`revert`) |
 | `/api/settings/keys` | GET/POST | Write-only vault (masked `sk-••••••••1234`) |

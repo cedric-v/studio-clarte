@@ -53,17 +53,64 @@ const SUGGESTION_KEYS = ['chat.suggestion1', 'chat.suggestion2', 'chat.suggestio
       </div>
     </div>
     <input type="file" id="file-input" accept="image/*" multiple hidden />
-    <p class="composer-hint">
-      <span class="composer-hint-text">{t(lang, 'chat.composerHint')}</span>
-      {activeAiLabel && (
-        <span class="model-badge" title={t(lang, 'chat.modelActive')}>🤖 {activeAiLabel}</span>
-      )}
-    </p>
+    <div class="composer-footer">
+      <p class="composer-hint">
+        <span class="composer-hint-text">{t(lang, 'chat.composerHint')}</span>
+        {activeAiLabel && (
+          <span class="model-badge" title={t(lang, 'chat.modelActive')}>🤖 {activeAiLabel}</span>
+        )}
+      </p>
+      <button class="heavy-trigger" id="btn-heavy" type="button" title={t(lang, 'heavy.openTitle')}>
+        <span>{t(lang, 'heavy.open')}</span>
+        <span class="heavy-trigger-badge">{t(lang, 'heavy.badge')}</span>
+      </button>
+    </div>
+    <div class="heavy-status" id="heavy-status" role="status" aria-live="polite" hidden></div>
   </div>
+
+  <dialog class="heavy-dialog" id="heavy-dialog" aria-labelledby="heavy-title" aria-describedby="heavy-description">
+    <form class="heavy-form" id="heavy-form">
+      <div class="heavy-dialog-head">
+        <div>
+          <h2 id="heavy-title">{t(lang, 'heavy.openTitle')}</h2>
+          <span class="heavy-dialog-badge">{t(lang, 'heavy.badge')}</span>
+        </div>
+        <button class="icon-btn" id="heavy-close" type="button" aria-label={t(lang, 'heavy.cancel')}>✕</button>
+      </div>
+      <p class="heavy-description" id="heavy-description">{t(lang, 'heavy.description')}</p>
+      <p class="heavy-safety">🛡️ {t(lang, 'heavy.safety')}</p>
+      <label class="heavy-label" for="heavy-input">{t(lang, 'heavy.promptLabel')}</label>
+      <textarea class="heavy-input" id="heavy-input" rows="7" maxlength="20000" placeholder={t(lang, 'heavy.placeholder')}></textarea>
+      <div class="heavy-examples">
+        <span>{t(lang, 'heavy.examples')}</span>
+        <button type="button" data-heavy-example="copy">{t(lang, 'heavy.exampleCopy')}</button>
+        <button type="button" data-heavy-example="transform">{t(lang, 'heavy.exampleTransform')}</button>
+        <button type="button" data-heavy-example="pages">{t(lang, 'heavy.examplePages')}</button>
+      </div>
+      <label class="heavy-confirm">
+        <input type="checkbox" id="heavy-confirm" />
+        <span>{t(lang, 'heavy.confirmLabel')}</span>
+      </label>
+      <p class="heavy-error" id="heavy-error" role="alert" hidden></p>
+      <div class="heavy-dialog-actions">
+        <button class="btn btn-ghost" id="heavy-cancel" type="button">{t(lang, 'heavy.cancel')}</button>
+        <button class="btn btn-primary" id="heavy-submit" type="submit">{t(lang, 'heavy.launch')}</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 <script>
-  import { emit, getState, on, persistState, toast, type ChatMessage } from '../lib/client-state';
+  import {
+    emit,
+    getState,
+    on,
+    persistState,
+    toast,
+    type ChatMessage,
+    type HeavyOperationState,
+    type HeavyOperationStatus,
+  } from '../lib/client-state';
   import { uploadImage } from '../lib/client-upload';
   import { getClientLocale, t } from '../i18n';
   import { renderMarkdown } from '../lib/markdown-lite';
@@ -76,6 +123,16 @@ const SUGGESTION_KEYS = ['chat.suggestion1', 'chat.suggestion2', 'chat.suggestio
   const attachBtn = document.getElementById('btn-attach') as HTMLButtonElement;
   const fileInput = document.getElementById('file-input') as HTMLInputElement;
   const stripEl = document.getElementById('image-strip')!;
+  const heavyTrigger = document.getElementById('btn-heavy') as HTMLButtonElement;
+  const heavyDialog = document.getElementById('heavy-dialog') as HTMLDialogElement;
+  const heavyForm = document.getElementById('heavy-form') as HTMLFormElement;
+  const heavyInput = document.getElementById('heavy-input') as HTMLTextAreaElement;
+  const heavyConfirm = document.getElementById('heavy-confirm') as HTMLInputElement;
+  const heavySubmit = document.getElementById('heavy-submit') as HTMLButtonElement;
+  const heavyError = document.getElementById('heavy-error') as HTMLElement;
+  const heavyStatusEl = document.getElementById('heavy-status') as HTMLElement;
+  const heavyClose = document.getElementById('heavy-close') as HTMLButtonElement;
+  const heavyCancel = document.getElementById('heavy-cancel') as HTMLButtonElement;
 
   interface PendingImage {
     kind: 'r2' | 'git';
@@ -90,6 +147,155 @@ const SUGGESTION_KEYS = ['chat.suggestion1', 'chat.suggestion2', 'chat.suggestio
 
   let pendingImages: PendingImage[] = [];
   let streaming = false;
+  let heavyPolling: ReturnType<typeof setInterval> | null = null;
+  let heavyPolls = 0;
+
+  const isHeavyActive = (operation: HeavyOperationState | null) =>
+    Boolean(operation && (operation.status === 'queued' || operation.status === 'in_progress'));
+
+  function safeHeavyUrl(value: string): string {
+    return /^https?:\/\//i.test(value) ? value : '#';
+  }
+
+  function heavyStatusText(status: HeavyOperationStatus): string {
+    switch (status) {
+      case 'in_progress':
+        return t(lang, 'heavy.statusRunning');
+      case 'success':
+        return t(lang, 'heavy.statusSuccess');
+      case 'failure':
+        return t(lang, 'heavy.statusFailure');
+      case 'cancelled':
+        return t(lang, 'heavy.statusCancelled');
+      default:
+        return t(lang, 'heavy.statusQueued');
+    }
+  }
+
+  /** Persistent, compact progress card: closing the dialog/page is safe. */
+  function renderHeavyStatus() {
+    const operation = state.heavyOperation;
+    heavyStatusEl.innerHTML = '';
+    heavyStatusEl.hidden = !operation;
+    if (!operation) return;
+
+    const text = document.createElement('span');
+    text.className = `heavy-status-text heavy-status-${operation.status}`;
+    text.textContent = heavyStatusText(operation.status);
+    heavyStatusEl.appendChild(text);
+
+    if (operation.runUrl || operation.workflowUrl) {
+      const run = document.createElement('a');
+      run.href = safeHeavyUrl(operation.runUrl ?? operation.workflowUrl ?? '');
+      run.target = '_blank';
+      run.rel = 'noopener noreferrer';
+      run.textContent = t(lang, 'heavy.openRun');
+      heavyStatusEl.appendChild(run);
+    }
+    if (operation.prUrl) {
+      const pr = document.createElement('a');
+      pr.href = safeHeavyUrl(operation.prUrl);
+      pr.target = '_blank';
+      pr.rel = 'noopener noreferrer';
+      pr.textContent = t(lang, 'heavy.openPr');
+      heavyStatusEl.appendChild(pr);
+    }
+    if (isHeavyActive(operation)) {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'heavy-stop';
+      cancel.textContent = t(lang, 'heavy.cancelRun');
+      cancel.addEventListener('click', () => void cancelHeavyOperation());
+      heavyStatusEl.appendChild(cancel);
+    }
+  }
+
+  function stopHeavyPolling() {
+    if (heavyPolling) clearInterval(heavyPolling);
+    heavyPolling = null;
+  }
+
+  async function pollHeavyOperation() {
+    const operation = state.heavyOperation;
+    if (!operation || !isHeavyActive(operation)) {
+      stopHeavyPolling();
+      return;
+    }
+    try {
+      const res = await fetch(`/api/heavy-operation/${encodeURIComponent(operation.requestId)}`);
+      const data = (await res.json().catch(() => null)) as Partial<HeavyOperationState> | null;
+      if (!res.ok || !data || typeof data.status !== 'string') return;
+      state.heavyOperation = {
+        ...operation,
+        status: data.status as HeavyOperationStatus,
+        workflowUrl: operation.workflowUrl,
+        runUrl: typeof data.runUrl === 'string' ? data.runUrl : operation.runUrl,
+        prUrl: typeof data.prUrl === 'string' ? data.prUrl : operation.prUrl,
+      };
+      persistState();
+      renderHeavyStatus();
+      if (!isHeavyActive(state.heavyOperation)) {
+        stopHeavyPolling();
+        toast(
+          state.heavyOperation.status === 'success'
+            ? t(lang, 'heavy.statusSuccess')
+            : heavyStatusText(state.heavyOperation.status),
+          state.heavyOperation.status === 'success'
+            ? 'success'
+            : state.heavyOperation.status === 'cancelled'
+              ? 'info'
+              : 'error',
+        );
+      }
+    } catch (error) {
+      console.error('[heavy-operation/poll]', error);
+    }
+    heavyPolls++;
+    // Do not burn a browser timer forever. The run itself continues on GitHub.
+    if (heavyPolls >= 120) {
+      stopHeavyPolling();
+      const note = document.createElement('small');
+      note.className = 'heavy-status-note';
+      note.textContent = t(lang, 'heavy.longRunning');
+      heavyStatusEl.appendChild(note);
+    }
+  }
+
+  function startHeavyPolling() {
+    stopHeavyPolling();
+    heavyPolls = 0;
+    void pollHeavyOperation();
+    heavyPolling = setInterval(() => void pollHeavyOperation(), 5000);
+  }
+
+  async function cancelHeavyOperation() {
+    const operation = state.heavyOperation;
+    if (!operation || !isHeavyActive(operation)) return;
+    if (!window.confirm(t(lang, 'heavy.confirmCancel'))) return;
+    const stop = heavyStatusEl.querySelector<HTMLButtonElement>('.heavy-stop');
+    if (stop) {
+      stop.disabled = true;
+      stop.textContent = t(lang, 'heavy.cancelling');
+    }
+    try {
+      const res = await fetch(`/api/heavy-operation/${encodeURIComponent(operation.requestId)}/cancel`, {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => null)) as { cancelled?: boolean; error?: string } | null;
+      if (!res.ok) throw new Error(data?.error ?? `Error ${res.status}`);
+      if (data?.cancelled && state.heavyOperation) {
+        state.heavyOperation.status = 'cancelled';
+        persistState();
+        stopHeavyPolling();
+        renderHeavyStatus();
+      } else {
+        await pollHeavyOperation();
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : t(lang, 'heavy.statusFailure'), 'error');
+      renderHeavyStatus();
+    }
+  }
 
   // Git-fallback images waiting to be committed with the next draft PR.
   let gitImages: { path: string; alt: string; dataUrl: string }[] = [];
@@ -136,6 +342,99 @@ const SUGGESTION_KEYS = ['chat.suggestion1', 'chat.suggestion2', 'chat.suggestio
     if (welcomeEl && state.messages.length === 0) messagesEl.appendChild(welcomeEl);
     for (const message of state.messages) renderMessage(message);
   }
+
+  // ── Heavy Linux operation (GitHub Actions) ───────────────────────
+  heavyTrigger.addEventListener('click', () => {
+    if (isHeavyActive(state.heavyOperation)) {
+      renderHeavyStatus();
+      toast(t(lang, 'heavy.statusRunning'), 'info');
+      return;
+    }
+    heavyInput.value = inputEl.value.trim();
+    heavyConfirm.checked = false;
+    heavyError.hidden = true;
+    heavyDialog.showModal();
+    heavyInput.focus();
+  });
+
+  function closeHeavyDialog() {
+    if (heavyDialog.open) heavyDialog.close();
+  }
+  heavyClose.addEventListener('click', closeHeavyDialog);
+  heavyCancel.addEventListener('click', closeHeavyDialog);
+
+  document.querySelectorAll<HTMLButtonElement>('[data-heavy-example]').forEach((button) => {
+    button.addEventListener('click', () => {
+      heavyInput.value = button.textContent?.replace(/…$/, '').trim() ?? '';
+      heavyInput.focus();
+    });
+  });
+
+  heavyInput.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      heavyForm.requestSubmit();
+    }
+  });
+
+  heavyForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const prompt = heavyInput.value.trim();
+    heavyError.hidden = true;
+    if (prompt.length < 3) {
+      heavyError.textContent = '✏️ ' + t(lang, 'heavy.promptRequired');
+      heavyError.hidden = false;
+      heavyInput.focus();
+      return;
+    }
+    if (!heavyConfirm.checked) {
+      heavyError.textContent = '☑️ ' + t(lang, 'heavy.confirmRequired');
+      heavyError.hidden = false;
+      return;
+    }
+    if (isHeavyActive(state.heavyOperation)) return;
+
+    heavySubmit.disabled = true;
+    heavySubmit.textContent = t(lang, 'heavy.launching');
+    try {
+      const res = await fetch('/api/heavy-operation', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        requestId?: string;
+        createdAt?: string;
+        workflowUrl?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.requestId) {
+        throw new Error(data?.error ?? t(lang, 'heavy.noWorkflow'));
+      }
+      state.heavyOperation = {
+        requestId: data.requestId,
+        status: 'queued',
+        createdAt: data.createdAt ?? new Date().toISOString(),
+        workflowUrl: typeof data.workflowUrl === 'string' ? data.workflowUrl : undefined,
+      };
+      persistState();
+      renderHeavyStatus();
+      closeHeavyDialog();
+      toast(t(lang, 'heavy.sent'), 'success');
+      startHeavyPolling();
+      // Avoid accidentally sending the same request through the normal chat.
+      if (inputEl.value.trim() === prompt) inputEl.value = '';
+    } catch (error) {
+      heavyError.textContent = error instanceof Error ? error.message : t(lang, 'heavy.noWorkflow');
+      heavyError.hidden = false;
+    } finally {
+      heavySubmit.disabled = false;
+      heavySubmit.textContent = t(lang, 'heavy.launch');
+    }
+  });
+
+  renderHeavyStatus();
+  if (isHeavyActive(state.heavyOperation)) startHeavyPolling();
 
   // ── Images (paste / drag&drop / button) ──────────────────────────
   async function handleFiles(files: FileList | File[]) {
@@ -553,6 +852,9 @@ const SUGGESTION_KEYS = ['chat.suggestion1', 'chat.suggestion2', 'chat.suggestio
     state = getState();
     pendingImages = [];
     gitImages = [];
+    stopHeavyPolling();
+    state.heavyOperation = null;
+    renderHeavyStatus();
     inputEl.value = '';
     setInputExpanded(false, false);
     renderStrip();
