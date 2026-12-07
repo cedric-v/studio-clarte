@@ -1,7 +1,7 @@
 name: tmp token isolation test
 on:
-  push:
-    branches: [test/tmp-token-isolation]
+  pull_request:
+    branches: [main]
 permissions:
   contents: write
   pull-requests: write
