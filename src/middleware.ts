@@ -33,6 +33,9 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'X-DNS-Prefetch-Control': 'off',
+  'Strict-Transport-Security': 'max-age=31536000',
+  // Baseline CSP (no script-src: Astro emits inline scripts). Blocks framing, <object> and <base> injection.
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
 };
 
 const LANG_COOKIE = 'sc_lang';
