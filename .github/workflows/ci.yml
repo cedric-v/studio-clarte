@@ -30,5 +30,6 @@ jobs:
         # Sans cela, un avis sans correctif amont (cas picomatch / CVE-2026-112366)
         # bloque toutes les PR, y compris celles qui n'ont aucun rapport.
         run: node scripts/audit-gate.mjs
+      - run: npm test
       - run: npm run check
       - run: npm run build
