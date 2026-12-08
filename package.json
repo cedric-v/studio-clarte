@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Studio Clarté — Edge-native multi-tenant AI admin (Astro SSR + Cloudflare Compute + R2 + DeepSeek + Direct Git API)",
+  "homepage": "https://studio.cedricv.com",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
