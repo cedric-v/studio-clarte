@@ -14,7 +14,8 @@
     "schedule": [
       "at any time"
     ],
-    "automerge": true
+    "automerge": true,
+    "minimumReleaseAge": "0 days"
   },
   "lockFileMaintenance": {
     "enabled": true,
@@ -33,6 +34,18 @@
   "platformAutomerge": true,
   "automergeStrategy": "squash",
   "packageRules": [
+    {
+      "description": "Un seul PR hebdomadaire pour les patch/minor (économise la CI) ; Astro reste à part",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "matchPackageNames": [
+        "!astro",
+        "!@astrojs/*"
+      ],
+      "groupName": "mises à jour mineures et patch"
+    },
     {
       "description": "Automerge minor & patch updates (dependencies AND devDependencies).",
       "matchUpdateTypes": [
@@ -81,5 +94,6 @@
   "postUpdateOptions": [
     "npmDedupe"
   ],
-  "minimumReleaseAge": "7 days"
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 3
 }
