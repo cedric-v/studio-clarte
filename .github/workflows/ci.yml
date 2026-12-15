@@ -33,3 +33,40 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run build
+
+  quality:
+    # Cliquet complexité × couverture (score CRAP, outil crapper d'ub-mode)
+    # sur src/lib, src/pages/api et src/middleware.ts. Job séparé, NON requis
+    # au début. Voir scripts/crap-gate.mjs.
+    name: Quality (CRAP ratchet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Pas de version publiée : on épingle un commit relu (audit 2026-12-15).
+      CRAPPER_SHA: fdd0c01387e4211c74b23c2cdd11c06d90883838
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      - name: Install crapper (pinned)
+        # tree-sitter-language-pack 2.x a retiré l'API download() : figé en 1.29.0.
+        run: |
+          pip install --disable-pip-version-check \
+            "crapper @ git+https://github.com/unclebob/crapper@${CRAPPER_SHA}" \
+            "tree-sitter-language-pack==1.29.0"
+      - name: Coverage (vitest)
+        # Fournisseur de couverture à la version exacte de vitest, sans toucher package.json.
+        run: |
+          npm install --no-save --no-audit --no-fund "@vitest/coverage-v8@$(node -p "require('vitest/package.json').version")"
+          npx vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov \
+            --coverage.include='src/lib/**' --coverage.include='src/pages/api/**' --coverage.include='src/middleware.ts'
+      - name: CRAP scores
+        run: python -m crapper --use-existing-coverage src/lib src/pages/api src/middleware.ts
+      - name: CRAP ratchet
+        run: node scripts/crap-gate.mjs
