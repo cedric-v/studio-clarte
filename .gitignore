@@ -25,3 +25,7 @@ wrangler.jsonc
 secrets.local.json
 *service-account*.json
 *.pem
+
+# Métriques locales (crapper, couverture)
+.metrics/
+coverage/
