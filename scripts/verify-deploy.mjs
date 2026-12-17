@@ -65,7 +65,7 @@ function checkConfig() {
         '   ⚠️  Dashboard-only vars are silently DROPPED on every deploy\n' +
         '   ⚠️  (this exact bug broke studio.cedricv.com twice → "Domain not configured").\n' +
         '   ➜  Add them to your GITIGNORED local `cloudflare.config.ts` (worker.env, bindings.text) and redeploy.\n' +
-        '       See wrangler.jsonc.example for the template. Secrets stay worker-level\n' +
+        '       See cloudflare.config.example.ts for the template. Secrets stay worker-level\n' +
         '       (`npx wrangler secret put <NAME>`) — they survive deploys, vars don\'t.'
     );
   }

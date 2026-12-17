@@ -199,17 +199,17 @@ npx wrangler kv namespace create studio-clarte-kv   # → copy the id
 ### Configuration pattern (public repo, private values)
 
 The repo is **public** → real values never live in it. **One source of truth
-per kind of value** to avoid `wrangler deploy` overwriting your config:
+per kind of value** to avoid `cf deploy` overwriting your config:
 
-- **Local `wrangler.jsonc`** (gitignored, template committed as
-  `wrangler.jsonc.example`): **ALL plain vars** — the KV namespace id,
+- **Local `cloudflare.config.ts`** (gitignored, template committed as
+  `cloudflare.config.example.ts`): **ALL plain vars** — the KV namespace id,
   `SESSION_TTL_SECONDS`, and the deployment vars `AGENCY_DOMAIN`,
   `DEFAULT_SITE_ID`, `SITE_DOMAINS`, `SITE_OVERRIDES`. Because the file is
   ignored, `git pull` never touches it.
 
   ⚠️ **Why plain vars MUST be in the file, not the dashboard**: in the Workers
   **Versions & Deployments** model, plain vars are baked into each *version*.
-  Every `wrangler deploy` rebuilds the version from this file, so vars set
+  Every `cf deploy` rebuilds the version from this file, so vars set
   only in the dashboard are **silently dropped on the next deploy** — this
   exact bug broke `studio.cedricv.com` twice ("Domain not configured" 404s).
 - **Secrets** (`VAULT_MASTER_KEY`, GitHub OAuth…) go through
@@ -217,7 +217,7 @@ per kind of value** to avoid `wrangler deploy` overwriting your config:
   **worker-level** and DO survive deploys, so they stay out of the file.
 
   > Safety net: `npm run deploy` = `astro build` → **config check**
-  > (`scripts/verify-deploy.mjs`) → `wrangler deploy` → **live smoke test**
+  > (`scripts/verify-deploy.mjs`) → `cf deploy` → **live smoke test**
   > (fails if the site answers "Domain not configured").
 
 ### Deploy
@@ -228,7 +228,7 @@ One command, with built-in guards:
 npm run deploy
 # = astro build
 #   → config check (scripts/verify-deploy.mjs: the 4 required plain vars)
-#   → wrangler deploy
+#   → cf deploy
 #   → live smoke test (fails if the site answers "Domain not configured")
 # attach studio.<your-domain> as a Worker custom domain (auto DNS + TLS)
 ```

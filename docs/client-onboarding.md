@@ -145,10 +145,10 @@ any `SITE_OVERRIDES` entry whose id has no seed as a new site (`name`, `repo`,
 `framework`, `cdnDomain`, optional `theme`). **A redeploy is required** (one
 command: `npm run deploy`).
 
-⚠️ **In the gitignored local `wrangler.jsonc`** (NOT the dashboard — see the
-⚠️ note in [`wrangler.jsonc.example`](../wrangler.jsonc.example): dashboard-only
-plain vars are silently dropped by the next `wrangler deploy` because the
-Workers Versions model bakes vars into each version). Edit the `vars` section:
+⚠️ **In the gitignored local `cloudflare.config.ts`** (NOT the dashboard — see the
+⚠️ note in [`cloudflare.config.example.ts`](../cloudflare.config.example.ts): dashboard-only
+plain vars are silently dropped by the next `cf deploy` because the
+Workers Versions model bakes vars into each version). Edit `worker.env` (`bindings.text(...)`):
 
 **`SITE_DOMAINS`** (JSON string):
 ```json

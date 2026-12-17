@@ -105,7 +105,7 @@ In `src/middleware.ts`, right after the existing auth guard (line ~139):
 
 ## 5. Config & secrets
 
-`wrangler.jsonc.example` additions (plain vars are version-baked — must live in
+`cloudflare.config.example.ts` additions (plain vars are version-baked — must live in
 the local gitignored file, per the existing convention):
 
 ```jsonc

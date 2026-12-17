@@ -37,7 +37,7 @@ Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
 | **Generator** | plan → one DeepSeek call per file, patch mode, final payload | `src/lib/generator.ts`, `ai.ts` |
 | **Skills** | per-site client instructions loaded from the site's OWN repo (`.agents/skills/…/SKILL.md`), description-triggered injection into the prompts | `src/lib/skills.ts` + `skillPaths` in `SITE_OVERRIDES` |
 | **GitHub hands** | read/write site files, PRs, status | Octokit v22 (REST/GraphQL, edge) |
-| **Registry** | multi-tenant sites from env vars (`SITE_DOMAINS`, `SITE_OVERRIDES`) | `src/config/sites.ts` — new clients = vars in the gitignored `wrangler.jsonc` |
+| **Registry** | multi-tenant sites from env vars (`SITE_DOMAINS`, `SITE_OVERRIDES`) | `src/config/sites.ts` — new clients = vars in the gitignored `cloudflare.config.ts` |
 | **Vault** | per-site keys, encrypted, write-only | AES-256-GCM, `VAULT_MASTER_KEY` |
 | **Storage** | images → client's R2 (or git fallback) | presigned uploads, R2 |
 | **State** | in-memory draft persisted in `sessionStorage` (C1) + KV-backed out-of-band payload delivery (`/api/draft/:token`) | `src/lib/client-state.ts`, `src/pages/api/draft/[token].ts` |
@@ -59,11 +59,11 @@ Publish ──▶ /api/commit-draft ──▶ branch draft/* + PR (never main)
 3. **Zero direct commits on `main`.** Every change goes through a branch
    `draft/*` + a single final PR. The client validates and merges.
 4. **Configuration split (single source of truth).** The gitignored local
-   `wrangler.jsonc` holds **all plain vars** (KV id, `SESSION_TTL_SECONDS`,
+   `cloudflare.config.ts` holds **all plain vars** (KV id, `SESSION_TTL_SECONDS`,
    `AGENCY_DOMAIN`, `SITE_DOMAINS`, `SITE_OVERRIDES`); secrets live at the
    worker level via `wrangler secret put`. ⚠️ In the Workers **Versions**
    model, plain vars are part of each version: vars set only in the dashboard
-   are silently dropped on the next `wrangler deploy` (broke
+   are silently dropped on the next `cf deploy` (broke
    `studio.cedricv.com` twice with "Domain not configured" 404s) — hence
    vars live in the config file, secrets at the worker level
    (`wrangler secret put`). A deploy-time guard (`scripts/verify-deploy.mjs`,
