@@ -29,3 +29,9 @@ secrets.local.json
 # Métriques locales (crapper, couverture)
 .metrics/
 coverage/
+
+.dev.vars*
+.cloudflare/
+
+# Prod vars/IDs (replaces gitignored wrangler.jsonc)
+cloudflare.config.ts
