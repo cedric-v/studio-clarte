@@ -92,7 +92,12 @@
     },
     {
       "description": "Digests, pins and lock file maintenance have no release timestamp: with minimumReleaseAge they would stay pending on renovate/stability-days forever and never automerge (and they fill prConcurrentLimit)",
-      "matchUpdateTypes": ["digest", "pin", "pinDigest", "lockFileMaintenance"],
+      "matchUpdateTypes": [
+        "digest",
+        "pin",
+        "pinDigest",
+        "lockFileMaintenance"
+      ],
       "minimumReleaseAge": null
     }
   ],
@@ -100,5 +105,8 @@
     "npmDedupe"
   ],
   "minimumReleaseAge": "3 days",
-  "prConcurrentLimit": 3
+  "prConcurrentLimit": 3,
+  "schedule": [
+    "before 7am on monday"
+  ]
 }
