@@ -112,7 +112,8 @@ variable de dépôt `STUDIO_HEAVY_PROVIDER=deepseek`, le modèle
 `STUDIO_HEAVY_MODEL=deepseek-chat`, et utiliser le secret `DEEPSEEK_API_KEY`.
 Pour OpenAI Luna, définir `STUDIO_HEAVY_MODEL=openai/gpt-5.6-luna` et conserver
 `OPENROUTER_API_KEY`. Le workflow utilise `ubuntu-latest`, Python et Perl
-disponibles sur le runner, exécute le prompt avec l'agent, puis pousse
+disponibles dans l'image Docker `node:26`, exécute les commandes de l'agent dans un
+conteneur sans aucun secret, puis un second job, sur un runner neuf, pousse
 `heavy/<request-id>` et ouvre une PR. Il ne fusionne jamais automatiquement. Le Studio affiche l'état,
 permet d'arrêter un run et conserve les liens vers le run et la PR après un
 rafraîchissement.

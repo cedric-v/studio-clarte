@@ -20,9 +20,10 @@ on:
         default: main
         type: string
 
+# The agent job runs model-written commands with a read-only token; only the
+# publish job, on a fresh runner, can write. They share nothing but a patch.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: studio-heavy-${{ inputs.request_id }}
@@ -44,8 +45,6 @@ jobs:
       # to switch provider or model without changing this workflow.
       STUDIO_PROVIDER: ${{ vars.STUDIO_HEAVY_PROVIDER || 'openrouter' }}
       STUDIO_MODEL: ${{ vars.STUDIO_HEAVY_MODEL || 'deepseek/deepseek-v4-flash' }}
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
     steps:
       - name: Checkout the requested base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -61,12 +60,12 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -B "heavy/${STUDIO_REQUEST_ID}" "${STUDIO_BASE}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 --version
-          perl --version | head -2
+          docker pull --quiet node:26
 
       - name: Check the selected model secret
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           set -euo pipefail
           if [ "${STUDIO_PROVIDER}" = "deepseek" ]; then
@@ -81,6 +80,9 @@ jobs:
           node-version: '26'
 
       - name: Execute the prompt in Linux
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           set -euo pipefail
           cat > /tmp/studio-clarte-instructions.md <<'EOF'
@@ -101,27 +103,61 @@ jobs:
           User request:
           EOF
           printf '%s\n' "${STUDIO_PROMPT}" >> /tmp/studio-clarte-instructions.md
-          # The provider-agnostic agent uses tool calls and keeps CI credentials
-          # out of commands executed inside the repository.
+          # The agent runs the model's commands in a container that sees only the
+          # repository: neither the API keys nor the runner are reachable.
           STUDIO_PROMPT="$(cat /tmp/studio-clarte-instructions.md)" \
             node .github/scripts/studio-heavy-agent.mjs
 
+      - name: Export the changes as a patch
+        run: |
+          set -euo pipefail
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The agent made no repository changes."
+            exit 1
+          fi
+          git diff --cached --binary --no-ext-diff --no-textconv > "${RUNNER_TEMP}/studio.patch"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-patch
+          path: ${{ runner.temp }}/studio.patch
+          retention-days: 1
+
+  publish:
+    name: Open the review Pull Request
+    needs: heavy-operation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      STUDIO_REQUEST_ID: ${{ inputs.request_id }}
+      STUDIO_BASE: ${{ inputs.base_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: studio-patch
+          path: ${{ runner.temp }}
+
+      # The patch is data: nothing from it is executed in this job.
       - name: Commit and open a Pull Request
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git add --all
-          if git diff --cached --quiet && [ "$(git rev-list --count "${STUDIO_BASE}..HEAD")" -eq 0 ]; then
-            echo "The agent made no repository changes."
-            exit 1
-          fi
-          if [ "$(git rev-list --count "${STUDIO_BASE}..HEAD")" -eq 0 ]; then
-            git commit -m "chore: complex operation ${STUDIO_REQUEST_ID}"
-          fi
-          AUTH="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
-            push --force-with-lease --set-upstream origin "heavy/${STUDIO_REQUEST_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "heavy/${STUDIO_REQUEST_ID}"
+          git apply --index --binary "${RUNNER_TEMP}/studio.patch"
+          git commit --no-verify -m "chore: complex operation ${STUDIO_REQUEST_ID}"
+          git push --force-with-lease --set-upstream origin "heavy/${STUDIO_REQUEST_ID}"
           cat > /tmp/studio-pr-body.md <<EOF
           Generated by Studio Clarté on a dedicated Linux runner.
           

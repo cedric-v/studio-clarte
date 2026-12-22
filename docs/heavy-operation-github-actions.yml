@@ -8,26 +8,30 @@
 
 name: Studio Clarté — opération complexe
 
+# This workflow is deliberately opt-in. Studio Clarté dispatches it only when
+# a user chooses “Opération complexe”; normal chat generation never executes
+# code. Keep this file on the default branch so workflow_dispatch is available.
 on:
   workflow_dispatch:
     inputs:
       prompt:
-        description: "Opération à exécuter (copie, Perl/Python, pages en volume, …)"
+        description: "The requested operation (copy, Perl/Python, bulk pages, …)"
         required: true
         type: string
       request_id:
-        description: "Identifiant de corrélation Studio"
+        description: "Studio correlation id"
         required: true
         type: string
       base_branch:
-        description: "Branche de référence"
+        description: "Branch to review against"
         required: true
         default: main
         type: string
 
+# The agent job runs model-written commands with a read-only token; only the
+# publish job, on a fresh runner, can write. They share nothing but a patch.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: studio-heavy-${{ inputs.request_id }}
@@ -37,65 +41,141 @@ run-name: "Studio Clarté · opération ${{ inputs.request_id }}"
 
 jobs:
   heavy-operation:
+    name: Linux agent
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       STUDIO_PROMPT: ${{ inputs.prompt }}
       STUDIO_REQUEST_ID: ${{ inputs.request_id }}
       STUDIO_BASE: ${{ inputs.base_branch }}
-      GH_TOKEN: ${{ github.token }}
-      # OpenRouter + DeepSeek is the default. Override these repository
-      # variables to use another OpenRouter model or direct DeepSeek.
+      # OpenRouter is the default gateway; DeepSeek is the default model.
+      # Set STUDIO_HEAVY_PROVIDER / STUDIO_HEAVY_MODEL as repository variables
+      # to switch provider or model without changing this workflow.
       STUDIO_PROVIDER: ${{ vars.STUDIO_HEAVY_PROVIDER || 'openrouter' }}
       STUDIO_MODEL: ${{ vars.STUDIO_HEAVY_MODEL || 'deepseek/deepseek-v4-flash' }}
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout the requested base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.base_branch }}
           fetch-depth: 0
-      - name: Prepare branch and tools
+          # Do not leave the write token in .git/config: the LLM agent runs shell
+          # commands in this checkout and could read it. The token is only given
+          # to the final push / PR step below.
+          persist-credentials: false
+
+      - name: Prepare an isolated review branch
         run: |
           set -euo pipefail
           git checkout -B "heavy/${STUDIO_REQUEST_ID}" "${STUDIO_BASE}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 --version
-          perl --version | head -2
-      - name: Require the selected model secret
+          docker pull --quiet node:26
+
+      - name: Check the selected model secret
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           set -euo pipefail
           if [ "${STUDIO_PROVIDER}" = "deepseek" ]; then
-            test -n "${DEEPSEEK_API_KEY:-}" || { echo "Missing DEEPSEEK_API_KEY"; exit 1; }
+            test -n "${DEEPSEEK_API_KEY:-}" || { echo "Missing DEEPSEEK_API_KEY repository secret."; exit 1; }
           else
-            test -n "${OPENROUTER_API_KEY:-}" || { echo "Missing OPENROUTER_API_KEY"; exit 1; }
+            test -n "${OPENROUTER_API_KEY:-}" || { echo "Missing OPENROUTER_API_KEY repository secret."; exit 1; }
           fi
+
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
-      - name: Execute prompt on Linux
+          node-version: '26'
+
+      - name: Execute the prompt in Linux
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           set -euo pipefail
-          cat > /tmp/instructions.md <<'EOF'
-You are operating in this checked-out repository on Ubuntu Linux.
-Complete the user's request below using shell, Python or Perl as appropriate.
-Do not access or print secrets. Work only in this repository. Never push to or
-merge the default branch. Preserve conventions and run useful checks. Do not
-create a commit: the final step creates the review commit and Pull Request.
+          cat > /tmp/studio-clarte-instructions.md <<'EOF'
+          You are operating in the checked-out repository on Ubuntu Linux for Studio Clarté.
+          Complete the user's request below. You may use the available shell, Python and
+          Perl tools, and may create or update multiple files when the request requires it.
+          
+          Safety and review rules:
+          - Work only inside this repository. Never access, print or exfiltrate secrets.
+          - Do not push to the default branch and do not merge anything.
+          - Do not edit GitHub Actions permissions, secret values, or deployment settings
+            unless the user explicitly asks for that exact change.
+          - Preserve the existing framework, formatting and content conventions.
+          - Run the most relevant lightweight checks before finishing when practical.
+          - Do not stop at a plan: perform the requested changes. Do not create a commit;
+            the workflow will create the review commit and Pull Request.
+          
+          User request:
+          EOF
+          printf '%s\n' "${STUDIO_PROMPT}" >> /tmp/studio-clarte-instructions.md
+          # The agent runs the model's commands in a container that sees only the
+          # repository: neither the API keys nor the runner are reachable.
+          STUDIO_PROMPT="$(cat /tmp/studio-clarte-instructions.md)" \
+            node .github/scripts/studio-heavy-agent.mjs
 
-User request:
-EOF
-          printf '%s\n' "${STUDIO_PROMPT}" >> /tmp/instructions.md
-          STUDIO_PROMPT="$(cat /tmp/instructions.md)" node .github/scripts/studio-heavy-agent.mjs
-      - name: Commit, push and open the review PR
+      - name: Export the changes as a patch
         run: |
           set -euo pipefail
           git add --all
-          if git diff --cached --quiet && [ "$(git rev-list --count "${STUDIO_BASE}..HEAD")" -eq 0 ]; then exit 1; fi
-          if [ "$(git rev-list --count "${STUDIO_BASE}..HEAD")" -eq 0 ]; then git commit -m "chore: complex operation ${STUDIO_REQUEST_ID}"; fi
+          if git diff --cached --quiet; then
+            echo "The agent made no repository changes."
+            exit 1
+          fi
+          git diff --cached --binary --no-ext-diff --no-textconv > "${RUNNER_TEMP}/studio.patch"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-patch
+          path: ${{ runner.temp }}/studio.patch
+          retention-days: 1
+
+  publish:
+    name: Open the review Pull Request
+    needs: heavy-operation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      STUDIO_REQUEST_ID: ${{ inputs.request_id }}
+      STUDIO_BASE: ${{ inputs.base_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: studio-patch
+          path: ${{ runner.temp }}
+
+      # The patch is data: nothing from it is executed in this job.
+      - name: Commit and open a Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "heavy/${STUDIO_REQUEST_ID}"
+          git apply --index --binary "${RUNNER_TEMP}/studio.patch"
+          git commit --no-verify -m "chore: complex operation ${STUDIO_REQUEST_ID}"
           git push --force-with-lease --set-upstream origin "heavy/${STUDIO_REQUEST_ID}"
-          printf 'Generated by Studio Clarté on a dedicated Linux runner.\n\nRequest id: `%s`\n' "${STUDIO_REQUEST_ID}" > /tmp/pr-body.md
-          gh pr create --base "${STUDIO_BASE}" --head "heavy/${STUDIO_REQUEST_ID}" \
-            --title "chore: Studio Clarté complex operation" --body-file /tmp/pr-body.md
+          cat > /tmp/studio-pr-body.md <<EOF
+          Generated by Studio Clarté on a dedicated Linux runner.
+          
+          Request id: \`${STUDIO_REQUEST_ID}\`
+          
+          The operation was requested by an authenticated collaborator. Review the diff
+          and the CI checks before merging; this workflow never merges automatically.
+          EOF
+          gh pr create \
+            --base "${STUDIO_BASE}" \
+            --head "heavy/${STUDIO_REQUEST_ID}" \
+            --title "chore: Studio Clarté complex operation" \
+            --body-file /tmp/studio-pr-body.md
