@@ -3,6 +3,7 @@ import { env as cfEnv } from 'cloudflare:workers';
 import { buildRegistry, getSiteByHost, type SiteConfig, type SiteRegistry } from './config/sites';
 import { parseEnv } from './env';
 import { detectLocale, isLocale, type Locale } from './i18n';
+import { sessionMatchesSite } from './lib/oauth-guard';
 
 /**
  * Global middleware — Host-based router, context loader & auth guard.
@@ -104,7 +105,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (sessionId && env.KV) {
     try {
       const raw = await env.KV.get(`session:${sessionId}`, 'text');
-      if (raw) context.locals.user = JSON.parse(raw);
+      const session = raw ? JSON.parse(raw) : null;
+      if (sessionMatchesSite(session, hostSite)) context.locals.user = session;
     } catch (error) {
       console.warn('[middleware] Unreadable session:', error);
     }

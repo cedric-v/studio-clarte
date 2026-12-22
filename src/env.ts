@@ -90,6 +90,8 @@ export interface SessionUser {
   login: string;
   name: string | null;
   avatarUrl: string;
+  /** Host site this login was authorised for. A session is only valid there. */
+  siteId: string;
   /** GitHub session token — server-side only (PAT fallback). */
   token: string;
 }

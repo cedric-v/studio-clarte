@@ -31,3 +31,16 @@ export function hasWriteAccess(repoPayload: unknown): boolean {
   const permissions = (repoPayload as { permissions?: RepoPermissions } | null)?.permissions;
   return Boolean(permissions && (permissions.admin || permissions.maintain || permissions.push));
 }
+
+/**
+ * Access is checked at login for ONE host site, but sessions share one KV
+ * namespace: without this check, a client could replay their session id on
+ * another client's domain (or on the agency domain) and use its vault keys.
+ * Sessions created before `siteId` existed are refused (log in again).
+ */
+export function sessionMatchesSite(
+  session: { siteId?: string } | null | undefined,
+  hostSite: { id: string } | null | undefined,
+): boolean {
+  return Boolean(session?.siteId && hostSite && session.siteId === hostSite.id);
+}

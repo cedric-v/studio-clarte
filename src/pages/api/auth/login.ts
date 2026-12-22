@@ -19,7 +19,7 @@ function json(data: unknown, status = 500): Response {
 }
 
 export const GET: APIRoute = async ({ locals, url, redirect, cookies }) => {
-  const oauth = await resolveOAuthCredentials(locals.env, locals.siteConfig);
+  const oauth = await resolveOAuthCredentials(locals.env, locals.hostSite);
   if (!oauth?.clientId) {
     return json(
       {
@@ -38,7 +38,7 @@ export const GET: APIRoute = async ({ locals, url, redirect, cookies }) => {
   if (kv) {
     await kv.put(
       `oauth:${state}`,
-      JSON.stringify({ siteId: locals.siteConfig?.id ?? null, next }),
+      JSON.stringify({ siteId: locals.hostSite?.id ?? null, next }),
       { expirationTtl: 600 },
     );
   }
