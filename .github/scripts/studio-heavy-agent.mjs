@@ -6,6 +6,7 @@
  */
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -32,6 +33,19 @@ function repoPath(value) {
   return resolved;
 }
 
+// A command may have created a symlink to a file outside the repository.
+async function realRepoPath(value) {
+  const target = repoPath(value);
+  let existing = target;
+  while (!(await fs.lstat(existing).catch(() => null))) existing = path.dirname(existing);
+  const real = await fs.realpath(existing);
+  const relative = path.relative(await fs.realpath(root), real);
+  if (relative.startsWith('..') || path.isAbsolute(relative) || relative === '.git' || relative.startsWith(`.git${path.sep}`)) {
+    throw new Error(`Path outside the repository: ${value}`);
+  }
+  return target;
+}
+
 async function listFiles() {
   const result = [];
   async function walk(directory) {
@@ -48,14 +62,14 @@ async function listFiles() {
 }
 
 async function readFile({ path: file }) {
-  const content = await fs.readFile(repoPath(file), 'utf8');
+  const content = await fs.readFile(await realRepoPath(file), 'utf8');
   if (content.length > 300_000) return { path: file, truncated: true, content: content.slice(0, 300_000) };
   return { path: file, content };
 }
 
 async function writeFile({ path: file, content }) {
   if (typeof content !== 'string' || content.length > 2_000_000) throw new Error('Invalid or oversized file content.');
-  const target = repoPath(file);
+  const target = await realRepoPath(file);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, content, 'utf8');
   return { path: file, bytes: Buffer.byteLength(content), written: true };
@@ -68,20 +82,24 @@ async function runCommand({ command }) {
   if (/\bgit\s+(push|commit|reset\s+--hard|clean)\b|\bgh\s+pr\b/i.test(command)) {
     throw new Error('Git push/commit/reset/clean and gh pr commands are reserved for the workflow.');
   }
-  // Never pass CI/API credentials to arbitrary repository commands.
-  const safeEnv = { ...process.env };
-  for (const key of Object.keys(safeEnv)) {
-    if (/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/i.test(key)) delete safeEnv[key];
-  }
+  // Commands run in a throwaway container: no credentials, no access to the
+  // runner or to this process, and a read-only .git.
+  const name = `studio-${randomUUID()}`;
+  const docker = [
+    'run', '--rm', '--name', name, '--user', `${process.getuid()}:${process.getgid()}`,
+    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '512', '--memory', '4g',
+    '--volume', `${root}:/repo`, '--volume', `${root}/.git:/repo/.git:ro`, '--workdir', '/repo',
+    '--env', 'HOME=/tmp', process.env.STUDIO_IMAGE || 'node:26', 'bash', '-c', command,
+  ];
   try {
-    const result = await exec('bash', ['-lc', command], {
-      cwd: root,
-      env: safeEnv,
+    const result = await exec('docker', docker, {
       timeout: 180_000,
-      maxBuffer: 40_000,
+      maxBuffer: 10_000_000,
     });
     return { command, stdout: result.stdout.slice(-20_000), stderr: result.stderr.slice(-20_000), exitCode: 0 };
   } catch (error) {
+    // Killing the client on timeout leaves the container running.
+    await exec('docker', ['rm', '--force', name]).catch(() => {});
     return {
       command,
       stdout: error.stdout?.slice(-20_000) || '',
