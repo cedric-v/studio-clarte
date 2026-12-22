@@ -29,6 +29,12 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
 
   if (!code || !state) return json({ error: 'Missing code/state' }, 400);
 
+  // Authorise against the HOST site, never the active one: on the agency domain
+  // the active site comes from the `sc_site` cookie, i.e. from the visitor.
+  // Fail closed when the host or its repo is unknown.
+  const site = locals.hostSite;
+  if (!site?.repo) return json({ error: 'Domain not configured for Studio Clarté' }, 404);
+
   // The state must come back to the browser that started the login (cookie
   // set by /api/auth/login), otherwise an attacker could log a victim into
   // the attacker's account by sending them a crafted callback URL.
@@ -45,7 +51,7 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
 
   // Same resolution as /api/auth/login: the site's OWN OAuth app when
   // configured in the vault, else the global env app (agency domain).
-  const oauth = await resolveOAuthCredentials(env, locals.siteConfig);
+  const oauth = await resolveOAuthCredentials(env, site);
   if (!oauth?.clientId || !oauth.clientSecret) {
     return json({ error: 'GitHub OAuth not configured' }, 500);
   }
@@ -80,38 +86,36 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
   //    Read access is not enough: on a public repo every GitHub account can
   //    read it. This is what makes client self-login work automatically,
   //    with NO global whitelist.
-  const repo = locals.siteConfig?.repo;
-  if (repo) {
-    const [owner, repoName] = repo.split('/');
-    const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}`, {
-      headers: {
-        authorization: `Bearer ${accessToken}`,
-        accept: 'application/json',
-        'user-agent': 'studio-clarte',
-      },
-    });
-    if (repoRes.status === 404) {
-      return json(
-        { error: `Ce compte GitHub (${ghUser.login}) n'a pas accès au dépôt ${repo}. Ajoutez-le comme collaborateur du dépôt.` },
-        403,
-      );
-    }
-    if (!repoRes.ok) {
-      return json({ error: 'Impossible de vérifier l\'accès au dépôt — réessayez.' }, 502);
-    }
-    if (!hasWriteAccess(await repoRes.json().catch(() => null))) {
-      return json(
-        { error: `Ce compte GitHub (${ghUser.login}) n'a pas les droits d'écriture sur le dépôt ${repo}. Ajoutez-le comme collaborateur (Write).` },
-        403,
-      );
-    }
+  const repo = site.repo;
+  const [owner, repoName] = repo.split('/');
+  const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repoName}`, {
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: 'application/json',
+      'user-agent': 'studio-clarte',
+    },
+  });
+  if (repoRes.status === 404) {
+    return json(
+      { error: `Ce compte GitHub (${ghUser.login}) n'a pas accès au dépôt ${repo}. Ajoutez-le comme collaborateur du dépôt.` },
+      403,
+    );
+  }
+  if (!repoRes.ok) {
+    return json({ error: 'Impossible de vérifier l\'accès au dépôt — réessayez.' }, 502);
+  }
+  if (!hasWriteAccess(await repoRes.json().catch(() => null))) {
+    return json(
+      { error: `Ce compte GitHub (${ghUser.login}) n'a pas les droits d'écriture sur le dépôt ${repo}. Ajoutez-le comme collaborateur (Write).` },
+      403,
+    );
   }
 
   // 4. Optional whitelist — PER-SITE only (site vault). resolveSecret()
   //    already applies the global env var for the AGENCY ONLY — clients are
   //    never restricted by the global list (repo access is their gate).
   //    Empty = any account with repo access is allowed.
-  const allowlistRaw = (await resolveSecret(env, locals.siteConfig, 'ALLOWED_GITHUB_LOGINS')) ?? '';
+  const allowlistRaw = (await resolveSecret(env, site, 'ALLOWED_GITHUB_LOGINS')) ?? '';
   const allowlist = allowlistRaw
     .split(',')
     .map((login) => login.trim().toLowerCase())
@@ -129,6 +133,7 @@ export const GET: APIRoute = async ({ locals, cookies, redirect, url }) => {
     login: ghUser.login,
     name: ghUser.name ?? ghUser.login,
     avatarUrl: ghUser.avatar_url,
+    siteId: site.id,
     token: accessToken,
   };
   const ttl = env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 7;
