@@ -28,10 +28,10 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@astrojs/cloudflare": "15.0.0",
+    "@astrojs/cloudflare": "15.0.1",
     "@cloudflare/vite-plugin": "^2.1.1",
     "@cloudflare/workers-types": "^5.20260804.1",
-    "astro": "7.5.0",
+    "astro": "7.5.5",
     "cf": "^1.1.0",
     "tsx": "^4.23.5",
     "typescript": "^6.0.3",
